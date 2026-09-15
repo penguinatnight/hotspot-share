@@ -13,12 +13,12 @@
 #include <errno.h>
 #include <string.h>
 
-#define DEFAULT_PORT 8080
+#define DEFAULT_PORT 8990
 #define MAX_PORT_ATTEMPTS 20
 
 static pid_t server_pid = 0;
 static int active_port = DEFAULT_PORT;
-static char server_url[256] = "http://127.0.0.1:8080";
+static char server_url[256] = "http://127.0.0.1:8990";
 static GtkWidget *main_window = NULL;
 static GtkStatusIcon *tray_icon = NULL;
 
@@ -138,18 +138,18 @@ static int check_server_healthy(int port) {
         return 0;
     }
 
-    const char *req = "GET / HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    const char *req = "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
     send(sock, req, strlen(req), 0);
 
-    char resp[2048];
+    char resp[4096];
     memset(resp, 0, sizeof(resp));
     int n = recv(sock, resp, sizeof(resp) - 1, 0);
     close(sock);
 
     if (n <= 0) return 0;
 
-    // Must be HTTP 200 and must NOT contain "Web frontend missing"
-    if (strstr(resp, "200 OK") != NULL && strstr(resp, "Web frontend missing") == NULL) {
+    // Must be HTTP 200 and must contain "hotspot-share" signature in header or body
+    if (strstr(resp, "200 OK") != NULL && (strstr(resp, "hotspot-share") != NULL || strstr(resp, "hotspot_share") != NULL)) {
         return 1;
     }
 
@@ -255,6 +255,17 @@ static void start_backend_server(int req_port) {
         execvp("hotspot-share", exec_args);
 
         // Fallback: search Python module in current / standard paths
+        const char *old_pythonpath = getenv("PYTHONPATH");
+        char new_pythonpath[1024];
+        if (access("src/hotspot_share", F_OK) == 0) {
+            if (old_pythonpath && strlen(old_pythonpath) > 0) {
+                snprintf(new_pythonpath, sizeof(new_pythonpath), "src:%s", old_pythonpath);
+            } else {
+                snprintf(new_pythonpath, sizeof(new_pythonpath), "src");
+            }
+            setenv("PYTHONPATH", new_pythonpath, 1);
+        }
+
         char *python_args[] = {
             "python3",
             "-m", "hotspot_share.cli",

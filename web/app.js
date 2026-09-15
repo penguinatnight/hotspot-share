@@ -1027,8 +1027,56 @@ async function sendHeartbeatAndPollStatus() {
         }
         if (data.qr_matrix || data.qr_svg) {
           renderQrDisplay(data.qr_matrix, data.qr_svg);
-          document.getElementById('qrUrlBadge').innerText = data.server_url;
+          const badgeEl = document.getElementById('qrUrlBadge');
+          if (badgeEl) badgeEl.innerText = data.server_url;
           qrCard.style.display = 'flex';
+        }
+      }
+
+      // Update Active Network Mode & Instructions
+      const netInfo = data.network_info || {};
+      const netBadge = document.getElementById('networkModeBadge');
+      const netText = document.getElementById('networkModeText');
+      const qrTag = document.getElementById('qrNetworkTag');
+      const qrTagName = document.getElementById('qrNetworkTagName');
+      const qrDesc = document.getElementById('qrDescText');
+      const hotspotBtn = document.getElementById('btnHotspotToggle');
+      const hotspotBtnText = document.getElementById('btnHotspotToggleText');
+
+      if (netBadge && netText) {
+        if (netInfo.name) {
+          netBadge.style.display = 'inline-flex';
+          netText.innerText = netInfo.name;
+          if (netInfo.is_hotspot) {
+            netBadge.classList.add('hotspot-active');
+            netBadge.title = `Active PC Hotspot: ${netInfo.name}`;
+          } else {
+            netBadge.classList.remove('hotspot-active');
+            netBadge.title = `Connected to ${netInfo.label || netInfo.name}`;
+          }
+        }
+      }
+
+      if (qrTag && qrTagName) {
+        if (netInfo.is_hotspot) {
+          qrTagName.innerText = 'PC Hotspot: ' + (netInfo.name || 'Active');
+          qrTag.className = 'network-tag hotspot';
+          if (qrDesc) {
+            qrDesc.innerHTML = `Connect phone Wi-Fi to <b>${escapeHtml(netInfo.name || 'Hotspot')}</b>, then scan this QR code:`;
+          }
+          if (hotspotBtnText && !isTogglingHotspot) {
+            hotspotBtnText.innerText = 'Turn Off Hotspot';
+          }
+        } else {
+          const netName = netInfo.name || 'Same Wi-Fi';
+          qrTagName.innerText = 'Same Network: ' + netName;
+          qrTag.className = 'network-tag wifi';
+          if (qrDesc) {
+            qrDesc.innerHTML = `Both devices on <b>${escapeHtml(netName)}</b>. Scan QR code to connect:`;
+          }
+          if (hotspotBtnText && !isTogglingHotspot) {
+            hotspotBtnText.innerText = 'Create Hotspot';
+          }
         }
       }
 
@@ -1746,6 +1794,50 @@ function switchTab(tabId) {
   }
   if (tabId === 'security') renderSecuritySection();
   if (tabId === 'about') updateMobileAboutVisibility();
+}
+
+function copyServerUrl() {
+  const badge = document.getElementById('qrUrlBadge');
+  if (!badge) return;
+  const url = badge.innerText.trim();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => {
+      showToast('Copied URL to clipboard');
+    }).catch(() => {
+      prompt('Copy URL:', url);
+    });
+  } else {
+    prompt('Copy URL:', url);
+  }
+}
+
+let isTogglingHotspot = false;
+async function toggleHotspotMode() {
+  if (isTogglingHotspot) return;
+  const hotspotBtn = document.getElementById('btnHotspotToggle');
+  const hotspotBtnText = document.getElementById('btnHotspotToggleText');
+  const isCurrentlyHotspot = hotspotBtnText && hotspotBtnText.innerText.includes('Turn Off');
+
+  isTogglingHotspot = true;
+  if (hotspotBtn) hotspotBtn.disabled = true;
+  if (hotspotBtnText) hotspotBtnText.innerText = isCurrentlyHotspot ? 'Stopping...' : 'Starting...';
+
+  try {
+    const endpoint = isCurrentlyHotspot ? '/api/hotspot/stop' : '/api/hotspot/start';
+    const res = await fetch(endpoint, { method: 'POST' });
+    const json = await res.json();
+    if (json.status === 'ok') {
+      showToast(isCurrentlyHotspot ? 'Switched to Same Network (Wi-Fi)' : `Hotspot started: ${json.ssid || ''}`);
+    } else {
+      showToast(json.message || 'Could not change hotspot mode');
+    }
+  } catch (e) {
+    showToast('Failed to toggle hotspot mode');
+  } finally {
+    isTogglingHotspot = false;
+    if (hotspotBtn) hotspotBtn.disabled = false;
+    await sendHeartbeatAndPollStatus();
+  }
 }
 
 async function manualRefresh() {

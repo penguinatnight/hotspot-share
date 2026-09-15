@@ -378,6 +378,115 @@ main {
 
 .qr-title { font-size: 15px; font-weight: 600; }
 .qr-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+
+.qr-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.network-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.network-tag.wifi {
+  border-color: rgba(52, 199, 89, 0.4);
+  background: rgba(52, 199, 89, 0.1);
+  color: var(--success);
+}
+.network-tag.hotspot {
+  border-color: rgba(0, 122, 255, 0.4);
+  background: rgba(0, 122, 255, 0.1);
+  color: var(--accent);
+}
+.network-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.network-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--border);
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: all 0.2s ease;
+}
+.network-mode-badge svg {
+  color: var(--success);
+}
+.network-mode-badge.hotspot-active svg {
+  color: var(--accent);
+}
+
+.qr-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.btn-url-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn-url-action:hover {
+  background: var(--card-hover);
+  border-color: var(--border-focus);
+}
+
+.btn-hotspot-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border: 1px solid var(--btn-bg);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn-hotspot-toggle:hover {
+  opacity: 0.9;
+  transform: translateY(-0.5px);
+}
+.btn-hotspot-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .qr-link-badge {
   font-family: monospace;
   font-size: 13px;
@@ -388,7 +497,7 @@ main {
   padding: 6px 12px;
   border-radius: 8px;
   display: inline-block;
-  margin-top: 4px;
+  margin-top: 0;
   width: fit-content;
 }
 

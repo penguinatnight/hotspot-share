@@ -39,6 +39,50 @@ from .hotspot import (
 from .auth import AuthManager
 from .conflict import resolve_filename_conflict
 
+def get_network_details():
+    try:
+        hotspot_info = get_active_hotspot()
+        if hotspot_info.get("active"):
+            return {
+                "mode": "hotspot",
+                "name": hotspot_info.get("name", "Hotspot"),
+                "is_hotspot": True,
+                "label": f"PC Hotspot: {hotspot_info.get('name', 'Hotspot')}"
+            }
+    except Exception:
+        pass
+
+    try:
+        out = subprocess.check_output(
+            ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+            text=True, stderr=subprocess.DEVNULL
+        )
+        for line in out.splitlines():
+            parts = line.strip().split(":")
+            if len(parts) >= 2 and parts[1] in ("802-11-wireless", "wifi"):
+                return {
+                    "mode": "wifi",
+                    "name": parts[0],
+                    "is_hotspot": False,
+                    "label": f"Wi-Fi: {parts[0]} (Same Network)"
+                }
+            elif len(parts) >= 2 and parts[1] in ("802-3-ethernet", "ethernet"):
+                return {
+                    "mode": "ethernet",
+                    "name": parts[0],
+                    "is_hotspot": False,
+                    "label": f"Wired: {parts[0]}"
+                }
+    except Exception:
+        pass
+
+    return {
+        "mode": "lan",
+        "name": "Local Network",
+        "is_hotspot": False,
+        "label": "Local Wi-Fi / LAN"
+    }
+
 def get_local_ips():
     ips = []
     # 0. Check if a Wi-Fi hotspot is currently active, and prioritize its IP
@@ -59,7 +103,45 @@ def get_local_ips():
     except Exception:
         pass
 
-    # 1. Try socket connection to public DNS (fast if online)
+    # 1. Active Wi-Fi or Ethernet device IP (same network as phone)
+    try:
+        out = subprocess.check_output(
+            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"],
+            text=True, stderr=subprocess.DEVNULL
+        )
+        for line in out.splitlines():
+            parts = line.strip().split(":")
+            if len(parts) >= 3 and parts[2] == "connected" and parts[1] in ("wifi", "ethernet"):
+                dev = parts[0]
+                dev_out = subprocess.check_output(
+                    ["ip", "-4", "-o", "addr", "show", "dev", dev],
+                    text=True, stderr=subprocess.DEVNULL
+                )
+                for l in dev_out.splitlines():
+                    p = l.strip().split()
+                    if len(p) >= 4 and p[2] == "inet":
+                        dip = p[3].split('/')[0]
+                        if dip and not is_local_ip(dip) and dip not in ips:
+                            ips.append(dip)
+    except Exception:
+        pass
+
+    # 2. Default route source IP (matches active LAN router gateway)
+    try:
+        out = subprocess.check_output(["ip", "-4", "route", "show", "default"], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            parts = line.strip().split()
+            if "src" in parts:
+                src_idx = parts.index("src") + 1
+                if src_idx < len(parts):
+                    src_ip = parts[src_idx]
+                    if src_ip and not is_local_ip(src_ip) and src_ip not in ips:
+                        if not src_ip.startswith(('100.', '192.168.122.', '172.17.', '172.18.', '172.19.', '172.20.', '10.88.')):
+                            ips.append(src_ip)
+    except Exception:
+        pass
+
+    # 3. Try socket connection to public DNS or gateway (fast if online)
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(0.2)
@@ -67,33 +149,35 @@ def get_local_ips():
         ip = s.getsockname()[0]
         s.close()
         if ip and not is_local_ip(ip) and ip not in ips:
-            ips.append(ip)
+            if not ip.startswith(('100.', '192.168.122.', '172.17.', '172.18.', '172.19.', '172.20.', '10.88.')):
+                ips.append(ip)
     except Exception:
         pass
 
-    # 2. Try parsing hostname / interfaces via hostname -I
+    # 4. Parse hostname -I with strict exclusion of virtual / container / VPN CGNAT bridges
     try:
         out = subprocess.check_output(['hostname', '-I'], text=True, stderr=subprocess.DEVNULL)
         for cand in out.strip().split():
             if cand and not is_local_ip(cand) and cand not in ips:
-                # Filter out known virtual/container bridges (libvirt, docker, podman)
-                if cand.startswith(('192.168.122.', '172.17.', '172.18.', '10.88.')):
+                if ':' in cand:
+                    continue
+                if cand.startswith(('192.168.122.', '172.17.', '172.18.', '172.19.', '172.20.', '10.88.', '100.')):
                     continue
                 ips.append(cand)
     except Exception:
         pass
 
-    # 3. Fallback to any remaining candidate from hostname -I if list is empty
+    # 5. Fallback to any remaining candidate from hostname -I if list is empty
     if not ips:
         try:
             out = subprocess.check_output(['hostname', '-I'], text=True, stderr=subprocess.DEVNULL)
             for cand in out.strip().split():
-                if cand and not is_local_ip(cand) and cand not in ips:
+                if cand and not is_local_ip(cand) and ':' not in cand and cand not in ips:
                     ips.append(cand)
         except Exception:
             pass
 
-    # 4. Final fallback
+    # 6. Final fallback
     if not ips:
         ips = ['127.0.0.1']
     return ips
@@ -280,8 +364,13 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 class HotspotHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     shared_dir = get_default_share_dir()
-    server_port = 8080
+    server_port = 8990
     primary_ip = "127.0.0.1"
+
+    def end_headers(self):
+        self.send_header('X-Application', 'hotspot-share')
+        self.send_header('X-Hotspot-Share', 'true')
+        super().end_headers()
 
     def setup(self):
         super().setup()
@@ -603,8 +692,12 @@ class HotspotHandler(BaseHTTPRequestHandler):
             hotspot_info = get_active_hotspot()
 
             is_client_authed = self.check_auth(query)
+            network_info = get_network_details()
 
             self.send_json({
+                'app': 'hotspot-share',
+                'signature': 'hotspot-share-daemon',
+                'network_info': network_info,
                 'connected': len(phones) > 0,
                 'is_local_client': self.is_client_local(),
                 'client_ip': self.client_address[0],

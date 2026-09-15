@@ -36,7 +36,7 @@ def main():
         prog="hotspot-share",
         description="Hotspot Share - High-Speed Local Wi-Fi File Sharing & Clipboard Sync"
     )
-    parser.add_argument('-p', '--port', type=int, default=8080, help="Port to listen on (default: 8080)")
+    parser.add_argument('-p', '--port', type=int, default=8990, help="Port to listen on (default: 8990)")
     parser.add_argument('-d', '--dir', type=str, default=default_dir, help=f"Directory for shared files (default: {default_dir})")
     parser.add_argument('--ssl', '--https', dest='ssl', action='store_true', help="Enable ephemeral self-signed TLS/HTTPS encryption")
     parser.add_argument('--no-qr', action='store_true', help="Do not display QR code in terminal")

@@ -79,6 +79,12 @@
       <div class="device-presence">
         <div class="beacon-dot" id="beaconDot"></div>
         <span id="deviceNameLabel">Checking connection...</span>
+        <div class="network-mode-badge" id="networkModeBadge" style="display:none;" title="Active network connection">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" id="networkModeIcon">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/>
+          </svg>
+          <span id="networkModeText">Wi-Fi</span>
+        </div>
         <div class="pin-status-badge" id="hostPinBadge" style="display:none;" onclick="openSecurityModal()" title="Click to view or configure 8-Digit PIN">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <span>PIN: <b id="hostPinCodeText">--------</b></span>
@@ -108,12 +114,30 @@
       <canvas id="qrCanvas" width="108" height="108"></canvas>
     </div>
     <div class="qr-details">
-      <div class="qr-title">Connect Your Phone</div>
-      <div class="qr-desc">Connect phone to same Wi-Fi (or PC hotspot), then scan this QR code:</div>
-      <div class="qr-link-badge" id="qrUrlBadge">http://...</div>
+      <div class="qr-header-row">
+        <div class="qr-title">Connect Your Phone</div>
+        <div class="network-tag wifi" id="qrNetworkTag">
+          <span class="network-tag-dot" id="qrNetworkTagDot"></span>
+          <span id="qrNetworkTagName">Same Wi-Fi Network</span>
+        </div>
+      </div>
+      <div class="qr-desc" id="qrDescText">Connect phone to same Wi-Fi (or PC hotspot), then scan this QR code:</div>
+      <div class="qr-action-row">
+        <div class="qr-link-badge" id="qrUrlBadge">http://...</div>
+        <button class="btn-url-action" onclick="copyServerUrl()" title="Copy server address">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span>Copy URL</span>
+        </button>
+        <button class="btn-hotspot-toggle" id="btnHotspotToggle" onclick="toggleHotspotMode()" title="Toggle PC Hotspot">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" id="hotspotToggleIcon">
+            <path d="M12 3a9 9 0 0 0-9 9m18 0a9 9 0 0 0-9-9m-5 9a5 5 0 0 0 10 0m-7 0a2 2 0 1 0 4 0"/>
+          </svg>
+          <span id="btnHotspotToggleText">Create Hotspot</span>
+        </button>
+      </div>
       <div class="qr-offline-hint">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-        <span><strong>Offline Tip:</strong> If your phone's Mobile Data is ON without an active data bundle, turn Mobile Data <strong>OFF</strong> on your phone so it doesn't block local Wi-Fi traffic.</span>
+        <span><strong>Tip:</strong> Both phone and laptop work seamlessly over your existing Wi-Fi router. If your phone has Mobile Data enabled without internet, turn Mobile Data <strong>OFF</strong> so local Wi-Fi traffic isn't blocked.</span>
       </div>
     </div>
   </section>
