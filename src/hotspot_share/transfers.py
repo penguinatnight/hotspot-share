@@ -65,10 +65,12 @@ class TransferTracker:
     @classmethod
     def cancel_transfer(cls, transfer_id):
         with cls._lock:
-            cls.cancelled_transfers[transfer_id] = time.time()
+            now = time.time()
+            cls.cancelled_transfers[transfer_id] = now
             tx = cls.transfers.get(transfer_id)
             if tx:
                 tx['status'] = 'cancelled'
+                tx['last_update'] = now
                 tx['speed_mb'] = 0.0
                 tx['speed_str'] = 'Cancelled'
 
@@ -83,11 +85,13 @@ class TransferTracker:
     @classmethod
     def cancel_all(cls):
         with cls._lock:
-            cls.last_cancel_all_time = time.time()
+            now = time.time()
+            cls.last_cancel_all_time = now
             for tx_id, tx in list(cls.transfers.items()):
                 if tx['status'] == 'transferring':
                     tx['status'] = 'cancelled'
-                    cls.cancelled_transfers[tx_id] = time.time()
+                    tx['last_update'] = now
+                    cls.cancelled_transfers[tx_id] = now
 
             for tx_id, sock in list(cls.transfer_sockets.items()):
                 try:
@@ -112,11 +116,13 @@ class TransferTracker:
     @classmethod
     def finish_transfer(cls, transfer_id, success=True, error_msg="", is_cancelled=False):
         with cls._lock:
+            now = time.time()
             cls.transfer_sockets.pop(transfer_id, None)
             tx = cls.transfers.get(transfer_id)
             if not tx:
                 return
 
+            tx['last_update'] = now
             if is_cancelled or transfer_id in cls.cancelled_transfers:
                 tx['status'] = 'cancelled'
                 tx['speed_str'] = 'Cancelled'
@@ -124,7 +130,6 @@ class TransferTracker:
                 tx['status'] = 'completed'
                 tx['progress_pct'] = 100
                 tx['transferred_bytes'] = tx['total_bytes']
-                now = time.time()
                 elapsed = max(0.001, now - tx['start_time'])
                 avg_speed = (tx['total_bytes'] / (1024 * 1024)) / elapsed
                 tx['speed_str'] = f"Completed ({avg_speed:.1f} MB/s avg)"
@@ -161,6 +166,11 @@ class TransferTracker:
             for cid, ctime in list(cls.cancelled_transfers.items()):
                 if now - ctime > 300:
                     cls.cancelled_transfers.pop(cid, None)
+
+            # Prune orphaned resolved_paths not belonging to an active transfer
+            for rid in list(cls.resolved_paths.keys()):
+                if rid not in cls.transfers:
+                    cls.resolved_paths.pop(rid, None)
 
             def sanitize(d):
                 return {k: v for k, v in d.items() if isinstance(v, (int, float, str, bool, list, dict))}

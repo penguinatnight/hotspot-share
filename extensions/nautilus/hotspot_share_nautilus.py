@@ -14,15 +14,21 @@ class HotspotShareExtension(GObject.GObject, Nautilus.MenuProvider):
         pass
 
     def get_shared_dir(self):
+        desktop = os.path.expanduser("~/Desktop")
+        if os.path.isdir(desktop):
+            from_phone_space = os.path.join(desktop, "from phone")
+            if os.path.isdir(from_phone_space):
+                return from_phone_space
+            target = os.path.join(desktop, "from-phone")
+            os.makedirs(target, exist_ok=True)
+            return target
         xdg_download = os.environ.get("XDG_DOWNLOAD_DIR")
         if xdg_download and os.path.exists(xdg_download):
-            target = os.path.join(xdg_download, "HotspotShare")
+            target = os.path.join(xdg_download, "from-phone")
         elif os.path.exists(os.path.expanduser("~/Downloads")):
-            target = os.path.expanduser("~/Downloads/HotspotShare")
-        elif os.path.exists(os.path.expanduser("~/Desktop")):
-            target = os.path.expanduser("~/Desktop/from-phone")
+            target = os.path.expanduser("~/Downloads/from-phone")
         else:
-            target = os.path.expanduser("~/HotspotShare")
+            target = os.path.expanduser("~/from-phone")
         os.makedirs(target, exist_ok=True)
         return target
 

@@ -34,16 +34,62 @@ from .notifications import (
     notify_device_connected, notify_transfer_completed, notify_clipboard_synced
 )
 from .hotspot import (
-    is_nmcli_available, get_active_hotspot, start_hotspot, stop_hotspot
+    is_nmcli_available, get_active_hotspot, start_hotspot, stop_hotspot, split_nmcli_terse
 )
 from .auth import AuthManager
 from .conflict import resolve_filename_conflict
 
+_net_cache_lock = threading.Lock()
+_net_cache = {
+    "ips": (0.0, None),
+    "hotspot": (0.0, None),
+    "details": (0.0, None),
+}
+_NET_CACHE_TTL = 2.0
+_qr_cache_lock = threading.Lock()
+_qr_cache = {}
+
+def invalidate_network_cache():
+    with _net_cache_lock:
+        for k in _net_cache:
+            _net_cache[k] = (0.0, None)
+
+def _get_cached_hotspot():
+    now = time.time()
+    with _net_cache_lock:
+        ts, val = _net_cache["hotspot"]
+        if val is not None and now - ts < _NET_CACHE_TTL:
+            return dict(val)
+    val = get_active_hotspot()
+    with _net_cache_lock:
+        _net_cache["hotspot"] = (time.time(), dict(val))
+    return val
+
+def _get_cached_qr(url: str):
+    with _qr_cache_lock:
+        cached = _qr_cache.get(url)
+        if cached is not None:
+            return cached
+    matrix = generate_qr_matrix(url)
+    svg = get_svg_qr(url)
+    with _qr_cache_lock:
+        if len(_qr_cache) > 8:
+            _qr_cache.clear()
+        _qr_cache[url] = (svg, matrix)
+    return svg, matrix
+
 def get_network_details():
+    now = time.time()
+    with _net_cache_lock:
+        ts, val = _net_cache["details"]
+        if val is not None and now - ts < _NET_CACHE_TTL:
+            return dict(val)
+
+    result = None
     try:
-        hotspot_info = get_active_hotspot()
+        hotspot_info = _get_cached_hotspot()
         if hotspot_info.get("active"):
-            return {
+            result = {
                 "mode": "hotspot",
                 "name": hotspot_info.get("name", "Hotspot"),
                 "is_hotspot": True,
@@ -52,42 +98,56 @@ def get_network_details():
     except Exception:
         pass
 
-    try:
-        out = subprocess.check_output(
-            ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
-            text=True, stderr=subprocess.DEVNULL
-        )
-        for line in out.splitlines():
-            parts = line.strip().split(":")
-            if len(parts) >= 2 and parts[1] in ("802-11-wireless", "wifi"):
-                return {
-                    "mode": "wifi",
-                    "name": parts[0],
-                    "is_hotspot": False,
-                    "label": f"Wi-Fi: {parts[0]} (Same Network)"
-                }
-            elif len(parts) >= 2 and parts[1] in ("802-3-ethernet", "ethernet"):
-                return {
-                    "mode": "ethernet",
-                    "name": parts[0],
-                    "is_hotspot": False,
-                    "label": f"Wired: {parts[0]}"
-                }
-    except Exception:
-        pass
+    if result is None:
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                text=True, stderr=subprocess.DEVNULL
+            )
+            for line in out.splitlines():
+                parts = split_nmcli_terse(line)
+                if len(parts) >= 2 and parts[1] in ("802-11-wireless", "wifi"):
+                    result = {
+                        "mode": "wifi",
+                        "name": parts[0],
+                        "is_hotspot": False,
+                        "label": f"Wi-Fi: {parts[0]} (Same Network)"
+                    }
+                    break
+                elif len(parts) >= 2 and parts[1] in ("802-3-ethernet", "ethernet"):
+                    result = {
+                        "mode": "ethernet",
+                        "name": parts[0],
+                        "is_hotspot": False,
+                        "label": f"Wired: {parts[0]}"
+                    }
+                    break
+        except Exception:
+            pass
 
-    return {
-        "mode": "lan",
-        "name": "Local Network",
-        "is_hotspot": False,
-        "label": "Local Wi-Fi / LAN"
-    }
+    if result is None:
+        result = {
+            "mode": "lan",
+            "name": "Local Network",
+            "is_hotspot": False,
+            "label": "Local Wi-Fi / LAN"
+        }
+
+    with _net_cache_lock:
+        _net_cache["details"] = (time.time(), dict(result))
+    return result
 
 def get_local_ips():
+    now = time.time()
+    with _net_cache_lock:
+        ts, val = _net_cache["ips"]
+        if val is not None and now - ts < _NET_CACHE_TTL:
+            return list(val)
+
     ips = []
     # 0. Check if a Wi-Fi hotspot is currently active, and prioritize its IP
     try:
-        hotspot_info = get_active_hotspot()
+        hotspot_info = _get_cached_hotspot()
         if hotspot_info.get("active") and hotspot_info.get("device"):
             dev = hotspot_info["device"]
             out = subprocess.check_output(
@@ -110,7 +170,7 @@ def get_local_ips():
             text=True, stderr=subprocess.DEVNULL
         )
         for line in out.splitlines():
-            parts = line.strip().split(":")
+            parts = split_nmcli_terse(line)
             if len(parts) >= 3 and parts[2] == "connected" and parts[1] in ("wifi", "ethernet"):
                 dev = parts[0]
                 dev_out = subprocess.check_output(
@@ -180,6 +240,8 @@ def get_local_ips():
     # 6. Final fallback
     if not ips:
         ips = ['127.0.0.1']
+    with _net_cache_lock:
+        _net_cache["ips"] = (time.time(), list(ips))
     return ips
 
 def get_disk_stats(path: Path):
@@ -256,6 +318,11 @@ class BeamTracker:
         with cls._lock:
             now = time.time()
             cls.beams = [b for b in cls.beams if now - b['time'] < 600]
+            active_ids = {b['id'] for b in cls.beams}
+            cls.dismissed = {
+                d for d in cls.dismissed
+                if (d[0] if isinstance(d, tuple) else d) in active_ids
+            }
             res = []
             client_is_local = is_local_ip(client_ip)
             try:
@@ -281,9 +348,10 @@ class BeamTracker:
     @classmethod
     def dismiss_beam(cls, beam_id, client_ip=None):
         with cls._lock:
-            cls.dismissed.add(beam_id)
             if client_ip:
                 cls.dismissed.add((beam_id, client_ip))
+            else:
+                cls.dismissed.add(beam_id)
 
 def safe_trash_item(target: Path) -> bool:
     """
@@ -293,6 +361,9 @@ def safe_trash_item(target: Path) -> bool:
     if trashing is completely unavailable.
     """
     try:
+        if target.is_symlink():
+            target.unlink()
+            return True
         target = target.resolve()
         if not target.exists():
             return True
@@ -311,6 +382,7 @@ def safe_trash_item(target: Path) -> bool:
             pass
 
         # 2. FreeDesktop XDG Trash Specification Fallback
+        info_path = None
         try:
             user_home = get_user_home()
             trash_dir = user_home / ".local" / "share" / "Trash"
@@ -340,7 +412,11 @@ def safe_trash_item(target: Path) -> bool:
             shutil.move(str(target), str(dest_path))
             return True
         except Exception:
-            pass
+            if info_path is not None:
+                try:
+                    info_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
         # 3. Last-ditch fallback only if trashing fails completely
         if target.is_dir():
@@ -353,13 +429,7 @@ def safe_trash_item(target: Path) -> bool:
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
-
-    def server_bind(self):
-        super().server_bind()
-        try:
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        except Exception:
-            pass
+    allow_reuse_address = True
 
 class HotspotHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -406,7 +476,14 @@ class HotspotHandler(BaseHTTPRequestHandler):
         host = self.headers.get('Host')
         if not host:
             return True
-        host_name = host.split(':')[0].strip().strip('[]').lower()
+        h = host.strip()
+        if h.startswith('['):
+            end_bracket = h.find(']')
+            if end_bracket == -1:
+                return False
+            host_name = h[1:end_bracket].lower()
+        else:
+            host_name = h.split(':', 1)[0].strip().lower()
         return host_name in self.get_allowed_hosts()
 
     def is_trusted_origin(self):
@@ -515,7 +592,10 @@ class HotspotHandler(BaseHTTPRequestHandler):
             return {}, None
         try:
             raw = self.rfile.read(length)
-            return json.loads(raw.decode('utf-8')), None
+            parsed = json.loads(raw.decode('utf-8'))
+            if not isinstance(parsed, dict):
+                return None, "Expected JSON object"
+            return parsed, None
         except UnicodeDecodeError:
             return None, "Encoding error: expected UTF-8"
         except json.JSONDecodeError as e:
@@ -569,11 +649,8 @@ class HotspotHandler(BaseHTTPRequestHandler):
             else:
                 content = "<h1>Hotspot Share</h1><p>Web frontend missing.</p>"
 
-            icon_png = get_icon_file(512, "png")
-            icon_b64 = ""
-            if icon_png and icon_png.is_file():
-                icon_b64 = base64.b64encode(icon_png.read_bytes()).decode('ascii')
-            is_auth_required = AuthManager.auth_enabled and not self.is_client_local()
+            is_local = self.is_client_local()
+            is_auth_required = AuthManager.auth_enabled and not is_local
             if is_auth_required and self.check_auth(query):
                 is_auth_required = False
 
@@ -686,12 +763,12 @@ class HotspotHandler(BaseHTTPRequestHandler):
             local_domain = f"{proto}://{socket.gethostname()}.local:{self.server_port}"
             phones = DeviceTracker.get_connected_phones()
             disk = get_disk_stats(self.shared_dir)
-            qr_svg = get_svg_qr(server_url)
-            qr_matrix = generate_qr_matrix(server_url)
+            qr_svg, qr_matrix = _get_cached_qr(server_url)
             transfers = TransferTracker.get_transfers_state()
-            hotspot_info = get_active_hotspot()
+            hotspot_info = _get_cached_hotspot()
 
-            is_client_authed = self.check_auth(query)
+            is_local = self.is_client_local()
+            is_client_authed = True if is_local else self.check_auth(query)
             network_info = get_network_details()
 
             self.send_json({
@@ -699,7 +776,7 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 'signature': 'hotspot-share-daemon',
                 'network_info': network_info,
                 'connected': len(phones) > 0,
-                'is_local_client': self.is_client_local(),
+                'is_local_client': is_local,
                 'client_ip': self.client_address[0],
                 'pc_name': get_pc_device_name(),
                 'pc_disk': disk,
@@ -711,27 +788,27 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 'is_ssl': getattr(self, 'is_ssl', False),
                 'qr_svg': qr_svg,
                 'qr_matrix': qr_matrix,
-                'auth_required': AuthManager.auth_enabled and not self.is_client_local() and not is_client_authed,
+                'auth_required': AuthManager.auth_enabled and not is_local and not is_client_authed,
                 'auth_enabled': AuthManager.auth_enabled,
                 'is_authenticated': is_client_authed,
-                'pin_code': AuthManager.pin_code if self.is_client_local() else "",
-                'formatted_pin': AuthManager.get_formatted_pin() if self.is_client_local() else "",
+                'pin_code': AuthManager.pin_code if is_local else "",
+                'formatted_pin': AuthManager.get_formatted_pin() if is_local else "",
                 'hotspot_active': hotspot_info.get('active', False),
                 'hotspot_name': hotspot_info.get('name', ''),
                 'beams': BeamTracker.get_active_beams(self.client_address[0])
             })
             return
 
-        elif path == '/api/dismiss_beam':
+        # Authenticated endpoints check
+        if not self.check_auth(query):
+            self.send_json({'status': 'unauthorized', 'error': 'PIN authentication required'}, status=401)
+            return
+
+        if path == '/api/dismiss_beam':
             beam_id = query.get('id', [''])[0]
             if beam_id:
                 BeamTracker.dismiss_beam(beam_id, self.client_address[0])
             self.send_json({'status': 'ok'})
-            return
-
-        # Authenticated endpoints check
-        if not self.check_auth(query):
-            self.send_json({'status': 'unauthorized', 'error': 'PIN authentication required'}, status=401)
             return
 
         if path == '/api/files':
@@ -741,15 +818,23 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 self.send_json([])
                 return
 
+            base_resolved = self.shared_dir.resolve()
             items = []
             for p in sorted(target_dir.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
                 if not p.name.startswith('.'):
                     try:
+                        if p.is_symlink():
+                            resolved_p = p.resolve()
+                            if not (resolved_p == base_resolved or resolved_p.is_relative_to(base_resolved)):
+                                continue
                         st = p.stat()
                         mtime_str = time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))
-                        rel_to_root = str(p.relative_to(self.shared_dir.resolve()))
+                        rel_to_root = str(p.relative_to(base_resolved))
                         if p.is_dir():
-                            item_count = sum(1 for c in p.iterdir() if not c.name.startswith('.'))
+                            try:
+                                item_count = sum(1 for c in p.iterdir() if not c.name.startswith('.'))
+                            except (OSError, PermissionError):
+                                item_count = 0
                             items.append({
                                 'name': p.name,
                                 'path': rel_to_root,
@@ -782,7 +867,10 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 clean_rel = os.path.basename(urllib.parse.unquote(filename))
 
             base = self.shared_dir.resolve()
-            if target_dir:
+            cached = TransferTracker.get_resolved_path(transfer_id) if transfer_id else None
+            if cached and (cached == base or cached.is_relative_to(base)):
+                target_path = cached
+            elif target_dir:
                 clean_target_dir = os.path.normpath(urllib.parse.unquote(target_dir)).lstrip('/')
                 target_path = (base / clean_target_dir / clean_rel).resolve()
             else:
@@ -835,9 +923,10 @@ class HotspotHandler(BaseHTTPRequestHandler):
                     temp_zip.close()
 
                     zip_size = temp_zip_path.stat().st_size
+                    safe_folder_name = re.sub(r'[\r\n"]', '_', folder_name)
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/zip')
-                    self.send_header('Content-Disposition', f'attachment; filename="{folder_name}.zip"')
+                    self.send_header('Content-Disposition', f'attachment; filename="{safe_folder_name}.zip"')
                     self.send_header('Content-Length', str(zip_size))
                     self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
                     self.end_headers()
@@ -876,7 +965,7 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg', 'audio/flac', 'audio/aac',
                 'application/pdf', 'text/plain'
             }
-            safe_filename = target_path.name.replace('"', '\\"')
+            safe_filename = re.sub(r'[\r\n"]', '_', target_path.name)
             is_inline_safe = mime_type.lower() in safe_inline_types and not target_path.name.lower().endswith(('.html', '.htm', '.svg', '.xml', '.xhtml'))
             disposition = f'inline; filename="{safe_filename}"' if is_inline_safe else f'attachment; filename="{safe_filename}"'
             eff_mime = mime_type if is_inline_safe else 'application/octet-stream'
@@ -884,9 +973,22 @@ class HotspotHandler(BaseHTTPRequestHandler):
             range_header = self.headers.get('Range')
             if range_header and range_header.startswith('bytes='):
                 try:
-                    ranges = range_header[6:].split('-', 1)
-                    start = int(ranges[0]) if ranges[0] else 0
-                    end = int(ranges[1]) if (len(ranges) > 1 and ranges[1]) else file_size - 1
+                    spec = range_header[6:].strip()
+                    if ',' in spec:
+                        raise ValueError("Multi-range not supported")
+                    ranges = spec.split('-', 1)
+                    if len(ranges) != 2 or (not ranges[0] and not ranges[1]):
+                        raise ValueError("Malformed range")
+                    if not ranges[0]:
+                        # Suffix-byte-range-spec: bytes=-N means the last N bytes
+                        suffix_len = int(ranges[1])
+                        if suffix_len <= 0 or file_size == 0:
+                            raise ValueError("Invalid suffix range")
+                        start = max(0, file_size - suffix_len)
+                        end = file_size - 1
+                    else:
+                        start = int(ranges[0])
+                        end = int(ranges[1]) if ranges[1] else file_size - 1
                     if start < 0 or end < 0 or start >= file_size or end >= file_size or start > end:
                         self.send_response(416)
                         self.send_header('Content-Range', f'bytes */{file_size}')
@@ -912,6 +1014,7 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.flush()
 
+                sent_bytes = 0
                 with open(target_path, 'rb', buffering=4*1024*1024) as f:
                     f.seek(start)
                     remaining = length
@@ -919,7 +1022,9 @@ class HotspotHandler(BaseHTTPRequestHandler):
                         chunk = f.read(min(remaining, 1024 * 1024))
                         if not chunk: break
                         self.wfile.write(chunk)
+                        sent_bytes += len(chunk)
                         remaining -= len(chunk)
+                Stats.record_download(sent_bytes)
             else:
                 self.send_response(200)
                 self.send_header('Content-Type', eff_mime)
@@ -990,9 +1095,11 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
         if path.startswith('/api/'):
             if not self.is_valid_host():
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Invalid Host header'}, status=403)
                 return
             if not self.is_trusted_origin() or not self.is_trusted_sec_fetch():
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Cross-origin request forbidden'}, status=403)
                 return
 
@@ -1000,9 +1107,10 @@ class HotspotHandler(BaseHTTPRequestHandler):
         if path == '/api/auth/verify':
             data, err = self.read_json_body(max_size=4096)
             if err:
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': err}, status=400)
                 return
-            raw_val = (data.get('pin') or '').strip()
+            raw_val = str(data.get('pin') or '').strip()
             pin = re.sub(r'[\s\-]+', '', raw_val)
             client_ip = self.client_address[0]
             ok, token_or_reason = AuthManager.verify_pin(pin, client_ip)
@@ -1016,16 +1124,22 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
         elif path == '/api/auth/configure':
             if not self.is_client_local():
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Security: PIN configuration is restricted to the host PC'}, status=403)
                 return
             data, err = self.read_json_body(max_size=4096)
             if err:
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': err}, status=400)
                 return
             action = data.get('action', 'toggle')
             if action == 'enable':
-                custom_pin = data.get('pin')
-                pin = AuthManager.enable_pin_auth(custom_pin)
+                raw_custom = data.get('pin')
+                custom_pin = re.sub(r'[\s\-]+', '', str(raw_custom)) if raw_custom is not None else None
+                if custom_pin and (len(custom_pin) != 8 or not custom_pin.isdigit()):
+                    self.send_json({'status': 'error', 'message': 'PIN must be exactly 8 digits'}, status=400)
+                    return
+                pin = AuthManager.enable_pin_auth(custom_pin or None)
                 self.send_json({'status': 'ok', 'auth_enabled': True, 'pin_code': pin, 'formatted_pin': AuthManager.get_formatted_pin()})
             elif action == 'disable':
                 AuthManager.disable_pin_auth()
@@ -1034,14 +1148,13 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 pin = AuthManager.regenerate_pin()
                 self.send_json({'status': 'ok', 'auth_enabled': True, 'pin_code': pin, 'formatted_pin': AuthManager.get_formatted_pin()})
             elif action in ('disconnect', 'revoke'):
-                with AuthManager._lock:
-                    pin = AuthManager.regenerate_pin()
+                pin = AuthManager.regenerate_pin()
                 with DeviceTracker._lock:
                     DeviceTracker.active_sessions.clear()
                 print(f" \033[90m{t_stamp}\033[0m  \033[33m[DISCONNECT]\033[0m All paired devices revoked & disconnected. New PIN: {AuthManager.get_formatted_pin()}")
                 self.send_json({'status': 'ok', 'auth_enabled': True, 'pin_code': pin, 'formatted_pin': AuthManager.get_formatted_pin(), 'disconnected': True})
             elif action == 'set_pin':
-                new_pin = (data.get('pin') or '').strip().replace(' ', '')
+                new_pin = re.sub(r'[\s\-]+', '', str(data.get('pin') or ''))
                 if len(new_pin) == 8 and new_pin.isdigit():
                     AuthManager.enable_pin_auth(new_pin)
                     self.send_json({'status': 'ok', 'auth_enabled': True, 'pin_code': new_pin, 'formatted_pin': AuthManager.get_formatted_pin()})
@@ -1086,22 +1199,25 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
         # Check authentication for remaining endpoints
         if not self.check_auth(query):
+            self.close_connection = True
             self.send_json({'status': 'unauthorized', 'error': 'PIN authentication required'}, status=401)
             return
 
         if path == '/api/heartbeat':
             data, err = self.read_json_body(max_size=65536)
             if err:
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': err}, status=400)
                 return
-            ua = data.get('ua') or self.headers.get('User-Agent', '')
-            model = data.get('model', '')
-            nickname = data.get('nickname', '')
-            storage = data.get('storage')
+            ua = str(data.get('ua') or self.headers.get('User-Agent', ''))
+            model = str(data.get('model') or '')
+            nickname = str(data.get('nickname') or '')
+            storage = data.get('storage') if isinstance(data.get('storage'), dict) else None
             client_ip = self.client_address[0]
             is_new = DeviceTracker.register_heartbeat(client_ip, ua, model, nickname, storage)
             if is_new and not is_local_ip(client_ip):
-                dev_name = DeviceTracker.active_sessions.get(client_ip, {}).get('device_name', 'Phone')
+                with DeviceTracker._lock:
+                    dev_name = DeviceTracker.active_sessions.get(client_ip, {}).get('device_name', 'Phone')
                 notify_device_connected(dev_name)
             self.send_json({'status': 'ok'})
             return
@@ -1109,13 +1225,14 @@ class HotspotHandler(BaseHTTPRequestHandler):
         elif path == '/api/rename_device':
             data, err = self.read_json_body(max_size=4096)
             if err:
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': err}, status=400)
                 return
             if self.is_client_local():
-                target_ip = data.get('ip') or self.client_address[0]
+                target_ip = str(data.get('ip') or self.client_address[0])
             else:
                 target_ip = self.client_address[0]
-            new_name = str(data.get('name', '')).strip()
+            new_name = str(data.get('name', '')).strip()[:64]
             if new_name:
                 save_device_name(target_ip, new_name)
                 with DeviceTracker._lock:
@@ -1160,9 +1277,11 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
         elif path == '/api/hotspot/start':
             if not self.is_client_local():
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Security: Hotspot management is restricted to the host PC'}, status=403)
                 return
             res = start_hotspot()
+            invalidate_network_cache()
             if res.get("status") == "ok":
                 time.sleep(0.6)
                 ips = get_local_ips()
@@ -1174,9 +1293,11 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
         elif path == '/api/hotspot/stop':
             if not self.is_client_local():
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Security: Hotspot management is restricted to the host PC'}, status=403)
                 return
             res = stop_hotspot()
+            invalidate_network_cache()
             time.sleep(0.4)
             ips = get_local_ips()
             if ips:
@@ -1198,6 +1319,7 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 if offset < 0 or total_file_size < 0:
                     raise ValueError
             except (ValueError, TypeError):
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': 'Invalid offset or totalSize'}, status=400)
                 return
 
@@ -1228,23 +1350,29 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
             target_path = unresolved.resolve()
 
+            fallback_name = os.path.basename(clean_rel) or f"file_{int(time.time()*1000)}"
             if not (target_path == base or target_path.is_relative_to(base)):
-                target_path = base / os.path.basename(clean_rel)
+                target_path = base / fallback_name
 
             if target_path.is_dir():
-                target_path = target_path / os.path.basename(clean_rel)
+                target_path = target_path / fallback_name
 
             conflict_mode = query.get('conflict', [self.headers.get('X-Conflict-Mode', 'rename')])[0]
             if offset == 0:
-                if conflict_mode == 'skip' and target_path.exists() and total_file_size > 0 and target_path.stat().st_size == total_file_size:
+                if conflict_mode == 'skip' and target_path.is_file() and total_file_size > 0 and target_path.stat().st_size == total_file_size:
+                    self.close_connection = True
                     self.send_json({'status': 'skipped', 'message': 'File already exists with matching size', 'path': str(target_path.relative_to(base))})
                     return
                 target_path = resolve_filename_conflict(target_path, strategy=conflict_mode)
                 TransferTracker.set_resolved_path(transfer_id, target_path)
             else:
                 cached = TransferTracker.get_resolved_path(transfer_id)
-                if cached:
+                if cached and (cached == base or cached.is_relative_to(base)):
                     target_path = cached
+                if not target_path.is_file():
+                    self.close_connection = True
+                    self.send_json({'status': 'paused', 'received': 0, 'error': 'Partial file missing; restart from offset 0'}, status=409)
+                    return
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
             if target_path.is_symlink():
@@ -1262,7 +1390,8 @@ class HotspotHandler(BaseHTTPRequestHandler):
 
             total_size = total_file_size or (offset + content_length)
             display_name = str(target_path.relative_to(base))
-            sender_name = DeviceTracker.active_sessions.get(client_ip, {}).get('device_name', "Phone")
+            with DeviceTracker._lock:
+                sender_name = DeviceTracker.active_sessions.get(client_ip, {}).get('device_name', "Phone")
 
             if TransferTracker.is_cancelled(transfer_id):
                 self.close_connection = True
@@ -1376,7 +1505,7 @@ class HotspotHandler(BaseHTTPRequestHandler):
                 return
 
             elapsed = max(0.001, time.time() - start_t)
-            speed_mb = ((offset + written) / (1024 * 1024)) / elapsed
+            speed_mb = (written / (1024 * 1024)) / elapsed
             Stats.record_upload(written)
 
             t_stamp = time.strftime('%H:%M:%S')
@@ -1478,12 +1607,17 @@ class HotspotHandler(BaseHTTPRequestHandler):
         elif path == '/api/clipboard':
             data, err = self.read_json_body(max_size=25*1024*1024)
             if err:
+                self.close_connection = True
                 self.send_json({'status': 'error', 'message': err}, status=400)
                 return
             
             data_type = data.get('type', 'text')
             if data_type == 'image':
-                raw_b64 = data.get('data', '')
+                raw_val = data.get('data', '')
+                if not isinstance(raw_val, str):
+                    self.send_json({'status': 'error', 'message': 'Invalid image data'}, status=400)
+                    return
+                raw_b64 = raw_val
                 if ',' in raw_b64:
                     raw_b64 = raw_b64.split(',', 1)[1]
                 try:
@@ -1492,6 +1626,8 @@ class HotspotHandler(BaseHTTPRequestHandler):
                     self.send_json({'status': 'error', 'message': 'Invalid base64 image data'}, status=400)
                     return
                 mime = data.get('mime', 'image/png')
+                if not isinstance(mime, str):
+                    mime = 'image/png'
                 success = set_system_clipboard_image(img_bytes, mime)
                 print(f" \033[90m{t_stamp}\033[0m  \033[33m[CLIPBOARD] \033[0m Synced image ({format_size(len(img_bytes))}) to PC (Ctrl+V ready)")
                 notify_clipboard_synced(f"Image received ({format_size(len(img_bytes))})")

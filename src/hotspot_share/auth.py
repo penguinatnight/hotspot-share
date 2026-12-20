@@ -52,9 +52,10 @@ class AuthManager:
 
     @classmethod
     def get_formatted_pin(cls) -> str:
-        if len(cls.pin_code) == 8:
-            return f"{cls.pin_code[:4]} {cls.pin_code[4:]}"
-        return cls.pin_code
+        with cls._lock:
+            if len(cls.pin_code) == 8:
+                return f"{cls.pin_code[:4]} {cls.pin_code[4:]}"
+            return cls.pin_code
 
     @classmethod
     def disable_pin_auth(cls):
@@ -95,9 +96,18 @@ class AuthManager:
                 cls.authorized_tokens[token] = {'ip': client_ip, 'created': now}
                 cls.authorized_ips[client_ip] = now
                 cls.failed_attempts.pop(client_ip, None)
+                # Opportunistically prune expired tokens
+                if len(cls.authorized_tokens) > 64:
+                    expired = [t for t, e in cls.authorized_tokens.items() if now - e.get('created', 0) >= cls.TOKEN_TTL]
+                    for t in expired:
+                        cls.authorized_tokens.pop(t, None)
                 return True, token
 
             # Record failed attempt
+            if len(cls.failed_attempts) > 256:
+                stale_ips = [ip for ip, ts in cls.failed_attempts.items() if not ts or now - ts[-1] >= cls.FAIL_WINDOW]
+                for ip in stale_ips:
+                    cls.failed_attempts.pop(ip, None)
             cls.failed_attempts.setdefault(client_ip, []).append(now)
             return False, ""
 

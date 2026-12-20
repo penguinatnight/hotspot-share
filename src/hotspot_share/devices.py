@@ -70,16 +70,25 @@ def get_device_config_file() -> Path:
 
 _device_cfg_lock = threading.RLock()
 _cached_devices_data = None
+_cached_devices_path = None
+
+def _write_devices_atomic(cfg: Path, data: dict):
+    tmp = cfg.with_name(f"{cfg.name}.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    os.replace(tmp, cfg)
 
 def load_saved_devices():
-    global _cached_devices_data
+    global _cached_devices_data, _cached_devices_path
     with _device_cfg_lock:
-        if _cached_devices_data is not None:
-            return dict(_cached_devices_data)
         cfg = get_device_config_file()
+        if _cached_devices_data is not None and _cached_devices_path == cfg:
+            return dict(_cached_devices_data)
+        _cached_devices_path = cfg
         if cfg.exists():
             try:
                 _cached_devices_data = json.loads(cfg.read_text(encoding='utf-8'))
+                if not isinstance(_cached_devices_data, dict):
+                    _cached_devices_data = {}
                 return dict(_cached_devices_data)
             except Exception:
                 pass
@@ -87,7 +96,7 @@ def load_saved_devices():
         return dict(_cached_devices_data)
 
 def save_device_name(key, name):
-    global _cached_devices_data
+    global _cached_devices_data, _cached_devices_path
     with _device_cfg_lock:
         try:
             cfg = get_device_config_file()
@@ -102,12 +111,13 @@ def save_device_name(key, name):
                     return
                 data.pop(key, None)
             _cached_devices_data = dict(data)
-            cfg.write_text(json.dumps(data, indent=2), encoding='utf-8')
+            _cached_devices_path = cfg
+            _write_devices_atomic(cfg, data)
         except Exception:
             pass
 
 def save_device_storage(key, storage_data):
-    global _cached_devices_data
+    global _cached_devices_data, _cached_devices_path
     with _device_cfg_lock:
         try:
             cfg = get_device_config_file()
@@ -117,7 +127,8 @@ def save_device_storage(key, storage_data):
                 return
             data[storage_key] = storage_data
             _cached_devices_data = dict(data)
-            cfg.write_text(json.dumps(data, indent=2), encoding='utf-8')
+            _cached_devices_path = cfg
+            _write_devices_atomic(cfg, data)
         except Exception:
             pass
 
@@ -158,7 +169,8 @@ def resolve_device_name(model, ua, nickname='', client_ip=''):
         for k, v in MODEL_MAP.items():
             if k.lower() in m.lower():
                 return v
-        if not any(x in m.lower() for x in ('sm-', 'cph', '23', '22', '24', 'pixel', 'iphone')):
+        # Return human-readable model names as-is; fall through to UA parsing only for raw model codes
+        if not re.match(r'^(sm-[a-z0-9]+|cph\d+|xq-[a-z0-9]+|\d{6,}[a-z0-9]*)$', m.lower()):
             return m
 
     if 'iPhone' in ua:
@@ -202,14 +214,15 @@ class DeviceTracker:
             dev_name = resolve_device_name(model, ua, nickname, client_ip)
             is_new = client_ip not in cls.active_sessions
 
+            saved = load_saved_devices()
             cls.active_sessions[client_ip] = {
                 'last_seen': now,
                 'device_name': dev_name,
                 'ip': client_ip,
                 'ua': ua,
                 'model': model,
-                'nickname': nickname or (load_saved_devices().get(client_ip, '')),
-                'storage': storage or (load_saved_devices().get(f"storage_{client_ip}")),
+                'nickname': nickname or saved.get(client_ip, ''),
+                'storage': storage or saved.get(f"storage_{client_ip}"),
                 'is_phone': any(x in ua.lower() or x in model.lower() for x in ('android', 'iphone', 'mobile', 'sm-', 'cph', 'pixel'))
             }
 

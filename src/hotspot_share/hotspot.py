@@ -5,6 +5,11 @@ import secrets
 import string
 import socket
 
+def split_nmcli_terse(line: str) -> list:
+    """Split an `nmcli -t` line on unescaped colons and unescape '\\:' / '\\\\'."""
+    parts = re.split(r'(?<!\\):', line.strip())
+    return [p.replace(r'\:', ':').replace(r'\\', '\\') for p in parts]
+
 def is_nmcli_available() -> bool:
     return shutil.which("nmcli") is not None
 
@@ -15,7 +20,7 @@ def get_wifi_devices() -> list:
         out = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"], text=True)
         wifi_devs = []
         for line in out.splitlines():
-            parts = line.strip().split(":")
+            parts = split_nmcli_terse(line)
             if len(parts) >= 3 and parts[1] == "wifi":
                 wifi_devs.append({"device": parts[0], "state": parts[2]})
         return wifi_devs
@@ -29,7 +34,7 @@ def get_active_hotspot() -> dict:
         out = subprocess.check_output(["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"], text=True)
         candidates = []
         for line in out.splitlines():
-            parts = line.strip().split(":")
+            parts = split_nmcli_terse(line)
             if len(parts) >= 3 and parts[1] in ("802-11-wireless", "wifi"):
                 name_low = parts[0].lower()
                 if "hotspot" in name_low or "share" in name_low:
@@ -97,7 +102,9 @@ def stop_hotspot(ifname: str = None) -> dict:
         con_name = active.get("name", "Hotspot")
         try:
             proc = subprocess.run(["nmcli", "connection", "down", con_name], capture_output=True, text=True, timeout=10)
-            return {"status": "ok", "message": "Hotspot stopped."}
+            if proc.returncode == 0:
+                return {"status": "ok", "message": "Hotspot stopped."}
+            return {"status": "error", "message": (proc.stderr or proc.stdout or "Failed to stop hotspot").strip()}
         except Exception as e:
             return {"status": "error", "message": str(e)}
 

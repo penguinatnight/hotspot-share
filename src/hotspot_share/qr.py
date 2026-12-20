@@ -209,23 +209,32 @@ def generate_qr_matrix(text, version=None, ec_level='L'):
         c -= 2
 
     # Format info (Mask 000: EC Level L is 0x77C4, Level M is 0x5412)
+    # Copy 1 around top-left finder (skipping timing pattern at (8,6) and (6,8))
     fmt_bits = 0x5412 if eff_ec == 'M' else 0x77C4
     for i in range(15):
         bit = (fmt_bits >> (14 - i)) & 1
-        if i < 6: grid[8][i] = (bit, True)
-        elif i == 6: grid[8][7] = (bit, True)
-        elif i < 9: grid[8][8 + (i - 7)] = (bit, True)
-        else: grid[8 - (i - 8) if i != 8 else 7][8] = (bit, True)
+        if i < 6:
+            grid[8][i] = (bit, True)
+        elif i == 6:
+            grid[8][7] = (bit, True)
+        elif i == 7:
+            grid[8][8] = (bit, True)
+        elif i == 8:
+            grid[7][8] = (bit, True)
+        else:
+            grid[14 - i][8] = (bit, True)
 
-        if i < 7: grid[size - 1 - i][8] = (bit, True)
-        else: grid[8][size - 15 + i] = (bit, True)
+        if i < 7:
+            grid[size - 1 - i][8] = (bit, True)
+        else:
+            grid[8][size - 15 + i] = (bit, True)
 
     return [[grid[r][c][0] for c in range(size)] for r in range(size)]
 
 def get_terminal_qr(text, indent=4, ec_level='M'):
     matrix = generate_qr_matrix(text, ec_level=ec_level)
     size = len(matrix)
-    pad = 2
+    pad = 4
     full_size = size + pad * 2
     full_grid = [[0] * full_size for _ in range(full_size)]
     for r in range(size):
@@ -242,9 +251,9 @@ def get_terminal_qr(text, indent=4, ec_level='M'):
             if top == 1 and bottom == 1:
                 line.append("\033[30;47m█\033[0m")
             elif top == 1 and bottom == 0:
-                line.append("\033[37;40m▀\033[0m")
+                line.append("\033[30;47m▀\033[0m")
             elif top == 0 and bottom == 1:
-                line.append("\033[37;40m▄\033[0m")
+                line.append("\033[30;47m▄\033[0m")
             else:
                 line.append("\033[30;47m \033[0m")
         out.append("".join(line))
@@ -253,7 +262,7 @@ def get_terminal_qr(text, indent=4, ec_level='M'):
 def get_svg_qr(text, ec_level='M'):
     matrix = generate_qr_matrix(text, ec_level=ec_level)
     size = len(matrix)
-    pad = 2
+    pad = 4
     total = size + pad * 2
     paths = []
     for r in range(size):

@@ -72,7 +72,7 @@ def get_system_clipboard() -> dict:
             res = subprocess.run(["wl-paste", "--type", "image/png"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
             if res.returncode == 0 and res.stdout and len(res.stdout) <= MAX_CLIPBOARD_IMAGE_BYTES:
                 b64 = base64.b64encode(res.stdout).decode('ascii')
-                return {'type': 'image', 'mime': 'image/png', 'data': f"data:image/png;base64,{b64}"}
+                return {'type': 'image', 'mime': 'image/png', 'size': len(res.stdout), 'data': f"data:image/png;base64,{b64}"}
         except Exception:
             pass
 
@@ -89,7 +89,7 @@ def get_system_clipboard() -> dict:
             res = subprocess.run(["xclip", "-selection", "clipboard", "-target", "image/png", "-out"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
             if res.returncode == 0 and res.stdout and len(res.stdout) <= MAX_CLIPBOARD_IMAGE_BYTES:
                 b64 = base64.b64encode(res.stdout).decode('ascii')
-                return {'type': 'image', 'mime': 'image/png', 'data': f"data:image/png;base64,{b64}"}
+                return {'type': 'image', 'mime': 'image/png', 'size': len(res.stdout), 'data': f"data:image/png;base64,{b64}"}
         except Exception:
             pass
 

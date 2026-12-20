@@ -220,10 +220,15 @@ def write_runtime_info(port: int, primary_ip: str, url: str, token: str = None, 
     }
     try:
         temp_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        try:
+            os.chmod(temp_file, 0o600)
+        except OSError:
+            pass
         temp_file.replace(info_file)
     except Exception:
         try:
             info_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.chmod(info_file, 0o600)
         except Exception:
             pass
 

@@ -77,6 +77,7 @@ static int is_hotspot_process(pid_t pid) {
 
 static int read_port_from_runtime(void) {
     char *json_path = get_runtime_json_path();
+    if (!json_path) return 0;
     FILE *f = fopen(json_path, "r");
     free(json_path);
     if (!f) return 0;
@@ -98,6 +99,7 @@ static int read_port_from_runtime(void) {
 
 static int read_pid_from_runtime(void) {
     char *json_path = get_runtime_json_path();
+    if (!json_path) return 0;
     FILE *f = fopen(json_path, "r");
     free(json_path);
     if (!f) return 0;
@@ -177,7 +179,10 @@ static GdkPixbuf *find_app_icon(void) {
     }
 
     // 3. Check user local directory
-    const char *home = getenv("HOME");
+    const char *home = getenv("SNAP_REAL_HOME");
+    if (!home || strlen(home) == 0) {
+        home = getenv("HOME");
+    }
     if (home) {
         char user_path[512];
         snprintf(user_path, sizeof(user_path), "%s/.local/share/icons/hicolor/512x512/apps/hotspot-share.png", home);
@@ -394,15 +399,26 @@ static void on_download_decide_destination(WebKitDownload *download, gchar *sugg
     if (!home || strlen(home) == 0) {
         home = getenv("HOME");
     }
+    gchar *safe_name = (suggested_filename && strlen(suggested_filename) > 0)
+        ? g_path_get_basename(suggested_filename)
+        : g_strdup("download");
+    if (!safe_name || safe_name[0] == '\0' || strcmp(safe_name, ".") == 0 ||
+        strcmp(safe_name, "..") == 0 || strcmp(safe_name, "/") == 0) {
+        g_free(safe_name);
+        safe_name = g_strdup("download");
+    }
+
     char dest_dir[512];
     char dest_path[1024];
     if (home && strlen(home) > 0) {
         snprintf(dest_dir, sizeof(dest_dir), "%s/Desktop/from-phone", home);
         g_mkdir_with_parents(dest_dir, 0755);
-        snprintf(dest_path, sizeof(dest_path), "%s/%s", dest_dir, (suggested_filename && strlen(suggested_filename) > 0) ? suggested_filename : "download");
+        snprintf(dest_path, sizeof(dest_path), "%s/%s", dest_dir, safe_name);
     } else {
-        snprintf(dest_path, sizeof(dest_path), "/tmp/%s", (suggested_filename && strlen(suggested_filename) > 0) ? suggested_filename : "download");
+        snprintf(dest_path, sizeof(dest_path), "/tmp/%s", safe_name);
     }
+    g_free(safe_name);
+
     gchar *dest_uri = g_filename_to_uri(dest_path, NULL, NULL);
     if (dest_uri) {
         webkit_download_set_destination(download, dest_uri);
@@ -491,7 +507,6 @@ static void on_webview_zoom_level_changed(WebKitWebView *web_view, GParamSpec *p
 int main(int argc, char *argv[]) {
     g_set_prgname("hotspot-share");
     g_set_application_name("Hotspot Share");
-    signal(SIGCHLD, SIG_IGN);
     setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 1);
     setenv("GIO_USE_NETWORK_MONITOR", "base", 1);
     setenv("NO_AT_BRIDGE", "1", 1);
@@ -501,8 +516,12 @@ int main(int argc, char *argv[]) {
     int req_port = DEFAULT_PORT;
     for (int i = 1; i < argc; i++) {
         if ((strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--port") == 0) && i + 1 < argc) {
-            req_port = atoi(argv[i + 1]);
-            if (req_port <= 0) req_port = DEFAULT_PORT;
+            int parsed_port = atoi(argv[++i]);
+            if (parsed_port > 0 && parsed_port < 65536) {
+                req_port = parsed_port;
+            } else {
+                req_port = DEFAULT_PORT;
+            }
         }
     }
 

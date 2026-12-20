@@ -24,7 +24,8 @@ def generate_ephemeral_ssl_cert(common_name: str = "hotspot-share.local") -> Tup
         "-out", cert_path,
         "-days", "7",
         "-nodes",
-        "-subj", f"/CN={common_name}/O=HotspotShare"
+        "-subj", f"/CN={common_name}/O=HotspotShare",
+        "-addext", f"subjectAltName=DNS:{common_name},DNS:localhost,IP:127.0.0.1"
     ]
     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if res.returncode != 0 or not os.path.exists(cert_path):
@@ -46,5 +47,6 @@ def create_ssl_context(cert_path: Optional[str] = None, key_path: Optional[str] 
         cert_path, key_path, _ = generate_ephemeral_ssl_cert()
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certfile=cert_path, keyfile=key_path)
     return context

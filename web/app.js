@@ -157,6 +157,14 @@ async function submitPinAuth() {
 }
 
 
+function sanitizeDomId(s) {
+  return String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function encodePathArg(s) {
+  return encodeURIComponent(String(s || '')).replace(/'/g, '%27');
+}
+
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
@@ -1286,40 +1294,41 @@ function syncIncomingServerTransfers(transfers) {
     cancelBtn.onclick = () => {
       fetch('/api/cancel_transfer', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ id: t.id })
-      });
+      }).catch(() => {});
     };
 
     if (queueContainer) {
-      let card = document.getElementById(`server-${t.id}`);
+      const safeId = sanitizeDomId(t.id);
+      let card = document.getElementById(`server-${safeId}`);
       if (!card) {
         queueContainer.innerHTML = `
-          <div class="queue-card active-transfer" id="server-${t.id}">
+          <div class="queue-card active-transfer" id="server-${safeId}">
             <div class="queue-title-row">
               <div class="queue-title-left">
                 <div class="queue-full-name" title="${escapeHtml(filename)}">${escapeHtml(filename)}</div>
               </div>
               <div class="queue-title-right">
-                <span class="queue-badge uploading" id="server-${t.id}-badge">Receiving</span>
-                <button type="button" class="btn-cancel" onclick="cancelServerTransfer('${t.id}')">Cancel</button>
+                <span class="queue-badge uploading" id="server-${safeId}-badge">Receiving</span>
+                <button type="button" class="btn-cancel" onclick="cancelServerTransfer('${encodePathArg(t.id)}')">Cancel</button>
               </div>
             </div>
             <div class="progress-track">
-              <div class="progress-fill" id="server-${t.id}-fill" style="width: ${pct}%;"></div>
+              <div class="progress-fill" id="server-${safeId}-fill" style="width: ${pct}%;"></div>
             </div>
             <div class="queue-stats-row">
-              <span id="server-${t.id}-info">${formatBytes(transferred)} / ${formatBytes(total)} • ${speedStr}${etaSec > 0 ? ' • ' + formatTimeRemaining(etaSec) + ' left' : ''}</span>
-              <span id="server-${t.id}-pct">${pct}%</span>
+              <span id="server-${safeId}-info">${formatBytes(transferred)} / ${formatBytes(total)} • ${escapeHtml(speedStr)}${etaSec > 0 ? ' • ' + formatTimeRemaining(etaSec) + ' left' : ''}</span>
+              <span id="server-${safeId}-pct">${pct}%</span>
             </div>
           </div>
         `;
       } else {
-        const fill = document.getElementById(`server-${t.id}-fill`);
+        const fill = document.getElementById(`server-${safeId}-fill`);
         if (fill) fill.style.width = pct + '%';
-        const pctEl = document.getElementById(`server-${t.id}-pct`);
+        const pctEl = document.getElementById(`server-${safeId}-pct`);
         if (pctEl) pctEl.innerText = pct + '%';
-        const infoEl = document.getElementById(`server-${t.id}-info`);
+        const infoEl = document.getElementById(`server-${safeId}-info`);
         if (infoEl) {
           const etaStr = etaSec > 0 ? ` • ${formatTimeRemaining(etaSec)} left` : '';
           infoEl.innerText = `${formatBytes(transferred)} / ${formatBytes(total)} • ${speedStr}${etaStr}`;
@@ -1336,12 +1345,10 @@ function syncIncomingServerTransfers(transfers) {
 
     if (isCompleted) {
       if (!isLocal) {
-        document.getElementById('summaryCount').innerText = `${sender} sent: ${filename}`;
-        document.getElementById('summarySpeed').innerHTML = `<span style="color:var(--accent-blue, #0284c7);font-weight:600;">Downloading to Phone...</span>`;
-        if (!autoDownloadedBeams.has(r.id)) {
-          autoDownloadedBeams.add(r.id);
-          triggerDownload(`/api/download?path=${encodeURIComponent(r.rel_path || r.name)}`, filename);
-        }
+        // Incoming PC->phone downloads are triggered exclusively by syncIncomingBeams()
+        // so a phone never re-downloads files it just uploaded itself.
+        document.getElementById('summaryCount').innerText = `${sender}: ${filename}`;
+        document.getElementById('summarySpeed').innerHTML = `<span style="color:var(--accent-green, #10b981);font-weight:600;">Completed</span>`;
       } else {
         document.getElementById('summaryCount').innerText = `Received from ${sender}: ${filename}`;
         document.getElementById('summarySpeed').innerHTML = `<span style="color:var(--accent-green, #10b981);font-weight:600;">Saved to Desktop/from-phone</span> <button type="button" class="btn-beam-open" onclick="openSharedFolder()">Open Folder</button>`;
@@ -1356,19 +1363,20 @@ function syncIncomingServerTransfers(transfers) {
     document.getElementById('summaryCancelBtn').style.display = 'none';
 
     if (queueContainer) {
-      let card = document.getElementById(`server-${r.id}`);
+      const safeRecentId = sanitizeDomId(r.id);
+      let card = document.getElementById(`server-${safeRecentId}`);
       if (card) {
-        const badge = document.getElementById(`server-${r.id}-badge`);
+        const badge = document.getElementById(`server-${safeRecentId}-badge`);
         if (badge) {
           badge.className = isCompleted ? 'queue-badge done' : 'queue-badge cancelled';
           badge.innerText = isCompleted ? (isLocal ? 'Saved' : 'Done') : (r.status === 'cancelled' ? 'Cancelled' : 'Failed');
         }
-        const infoEl = document.getElementById(`server-${r.id}-info`);
+        const infoEl = document.getElementById(`server-${safeRecentId}-info`);
         if (infoEl) {
           if (isCompleted && !isLocal) {
-            infoEl.innerHTML = `${formatBytes(r.total_bytes || 0)} • Downloading to Phone...`;
+            infoEl.innerText = `${formatBytes(r.total_bytes || 0)} • Completed`;
           } else {
-            infoEl.innerHTML = `${formatBytes(r.total_bytes || 0)} • ${isCompleted ? 'Saved to Desktop/from-phone <button type="button" class="btn-beam-open" onclick="openSharedFolder()">Open Folder</button>' : r.status}`;
+            infoEl.innerHTML = `${formatBytes(r.total_bytes || 0)} • ${isCompleted ? 'Saved to Desktop/from-phone <button type="button" class="btn-beam-open" onclick="openSharedFolder()">Open Folder</button>' : escapeHtml(r.status)}`;
           }
         }
       }
@@ -1387,9 +1395,10 @@ function syncIncomingServerTransfers(transfers) {
 }
 
 function cancelServerTransfer(transferId) {
+  try { transferId = decodeURIComponent(transferId); } catch (_) {}
   fetch('/api/cancel_transfer', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ id: transferId })
   }).catch(() => {});
 }
@@ -1414,6 +1423,7 @@ function openSharedFolder(relPath = '') {
 // AIRDROP BEAMS & DIRECT MOBILE DOWNLOAD ENGINE
 let autoDownloadedBeams = new Set();
 let dismissedBeams = new Set();
+let scheduledBeamDismissals = new Set();
 let filesNeedRefresh = false;
 
 function triggerDownload(url, filename, beamId) {
@@ -1468,7 +1478,7 @@ function syncIncomingBeams(beams) {
     if (!autoDownloadedBeams.has(b.id)) {
       autoDownloadedBeams.add(b.id);
       const isDir = b.is_dir;
-      const downloadUrl = `/api/download?path=${encodeURIComponent(b.rel_path || b.name)}`;
+      const downloadUrl = `/api/download?path=${encodeURIComponent(b.path || b.rel_path || b.name)}`;
       const filename = b.name + (isDir ? '.zip' : '');
       triggerDownload(downloadUrl, filename, b.id);
     }
@@ -1497,8 +1507,9 @@ function syncIncomingBeams(beams) {
   html += activeBeams.map(b => {
     const isDir = b.is_dir;
     const fileDesc = isDir ? 'Folder' : formatBytes(b.size);
+    const safeBeamId = sanitizeDomId(b.id);
     return `
-      <div class="beam-card" id="beam-${b.id}">
+      <div class="beam-card" id="beam-${safeBeamId}" data-beam-id="${escapeHtml(b.id)}">
         <div class="beam-card-left">
           <div class="beam-card-icon">
             <svg viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
@@ -1510,7 +1521,7 @@ function syncIncomingBeams(beams) {
         </div>
         <div class="beam-card-actions">
           <span style="font-size:12px;font-weight:600;color:var(--accent-green, #10b981);">Downloading to Phone</span>
-          <button type="button" class="btn-beam-dismiss" onclick="dismissBeam('${b.id}')" title="Dismiss">✕</button>
+          <button type="button" class="btn-beam-dismiss" onclick="dismissBeam(decodeURIComponent('${encodePathArg(b.id)}'))" title="Dismiss">✕</button>
         </div>
       </div>
     `;
@@ -1519,17 +1530,21 @@ function syncIncomingBeams(beams) {
   container.innerHTML = html;
   updateFilesBadge(activeBeams.length);
 
-  // Auto-dismiss downloaded cards after 3.5s so they don't linger on phone screen
+  // Auto-dismiss downloaded cards after 3.5s (schedule once per beam)
   activeBeams.forEach(b => {
-    setTimeout(() => {
-      dismissBeam(b.id);
-    }, 3500);
+    if (!scheduledBeamDismissals.has(b.id)) {
+      scheduledBeamDismissals.add(b.id);
+      setTimeout(() => {
+        scheduledBeamDismissals.delete(b.id);
+        dismissBeam(b.id);
+      }, 3500);
+    }
   });
 }
 
 function dismissBeam(beamId) {
   dismissedBeams.add(beamId);
-  const card = document.getElementById(`beam-${beamId}`);
+  const card = document.getElementById(`beam-${sanitizeDomId(beamId)}`);
   if (card) card.remove();
   const container = document.getElementById('incomingBeamsContainer');
   if (container) {
@@ -1542,16 +1557,16 @@ function dismissBeam(beamId) {
       updateFilesBadge(remaining.length);
     }
   }
-  fetch(`/api/dismiss_beam?id=${encodeURIComponent(beamId)}`).catch(() => {});
+  fetch(`/api/dismiss_beam?id=${encodeURIComponent(beamId)}`, { headers: authHeaders() }).catch(() => {});
 }
 
 function dismissAllBeams() {
   const container = document.getElementById('incomingBeamsContainer');
   const cards = container ? container.querySelectorAll('.beam-card') : [];
   cards.forEach(card => {
-    const id = card.id.replace('beam-', '');
+    const id = card.getAttribute('data-beam-id') || card.id.replace('beam-', '');
     dismissedBeams.add(id);
-    fetch(`/api/dismiss_beam?id=${encodeURIComponent(id)}`).catch(() => {});
+    fetch(`/api/dismiss_beam?id=${encodeURIComponent(id)}`, { headers: authHeaders() }).catch(() => {});
   });
   if (container) {
     container.style.display = 'none';
@@ -1824,7 +1839,7 @@ async function toggleHotspotMode() {
 
   try {
     const endpoint = isCurrentlyHotspot ? '/api/hotspot/stop' : '/api/hotspot/start';
-    const res = await fetch(endpoint, { method: 'POST' });
+    const res = await fetch(endpoint, { method: 'POST', headers: authHeaders() });
     const json = await res.json();
     if (json.status === 'ok') {
       showToast(isCurrentlyHotspot ? 'Switched to Same Network (Wi-Fi)' : `Hotspot started: ${json.ssid || ''}`);
@@ -2102,7 +2117,7 @@ function markTaskCancelledUI(task, reason = 'Cancelled') {
 function cancelUploadTask(cardId) {
   fetch('/api/cancel_transfer', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ id: cardId })
   }).catch(() => {});
 
@@ -2123,7 +2138,7 @@ function handleSummaryCancel() {
 }
 
 function cancelAllUploads() {
-  fetch('/api/cancel_all', { method: 'POST' }).catch(() => {});
+  fetch('/api/cancel_all', { method: 'POST', headers: authHeaders() }).catch(() => {});
 
   while (uploadQueue.length > 0) {
     const t = uploadQueue.shift();
@@ -2267,7 +2282,7 @@ function uploadTaskChunk(task, offset) {
     if (task.cancelled) return;
     const currentLoaded = offset + (e.lengthComputable ? e.loaded : 0);
     const totalSize = task.file.size;
-    const pct = Math.min(100, Math.round((currentLoaded / totalSize) * 100));
+    const pct = totalSize > 0 ? Math.min(100, Math.round((currentLoaded / totalSize) * 100)) : 100;
     const now = Date.now();
     const timeDiff = (now - lastTime) / 1000;
     
@@ -2358,6 +2373,8 @@ function uploadTaskChunk(task, offset) {
       markTaskCancelledUI(task, 'Cancelled by PC');
       updateSummaryBanner();
       processQueue();
+    } else if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408 && xhr.status !== 429 && !(resp && resp.status === 'paused')) {
+      handleUploadError(task, (resp && (resp.error || resp.message)) || `Upload rejected (HTTP ${xhr.status})`);
     } else {
       handleUploadAutoResume(task);
     }
@@ -2417,7 +2434,7 @@ function handleUploadAutoResume(task) {
         });
         if (res.ok) {
           const data = await res.json();
-          offset = data.offset || 0;
+          offset = Math.min(data.offset || 0, task.file.size);
         }
       } catch(e) {}
 
@@ -2493,7 +2510,7 @@ function renderBreadcrumbs() {
       html += `<span class="crumb-current">${escapeHtml(p)}</span>`;
     } else {
       const target = accumulated;
-      html += `<span class="crumb" onclick="loadFiles('${encodeURIComponent(target)}')">${escapeHtml(p)}</span>`;
+      html += `<span class="crumb" onclick="loadFiles('${encodePathArg(target)}')">${escapeHtml(p)}</span>`;
     }
   });
   container.innerHTML = html;
@@ -2519,10 +2536,11 @@ function renderFiles(items) {
 
   container.innerHTML = items.map(item => {
     const tokenQuery = authToken ? `&token=${encodeURIComponent(authToken)}` : '';
+    const safePathArg = encodePathArg(item.path);
     if (item.is_dir) {
       return `
         <div class="file-item is-folder">
-          <div class="file-info" onclick="loadFiles('${encodeURIComponent(item.path)}')">
+          <div class="file-info" onclick="loadFiles('${safePathArg}')">
             <svg class="file-icon" viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
             <div class="file-details">
               <div class="file-title">${escapeHtml(item.name)}/</div>
@@ -2530,9 +2548,9 @@ function renderFiles(items) {
             </div>
           </div>
           <div class="file-actions">
-            <button class="action-btn" onclick="loadFiles('${encodeURIComponent(item.path)}')">Open</button>
-            ${isLocalClient ? `<button class="action-btn" onclick="openSharedFolder('${encodeURIComponent(item.path)}')">Show in Files</button>` : `<a class="action-btn" href="/api/download?path=${encodeURIComponent(item.path)}${tokenQuery}" download="${escapeHtml(item.name)}.zip">ZIP</a>`}
-            <button class="action-btn btn-del" onclick="deleteItem('${encodeURIComponent(item.path)}', true)">Delete</button>
+            <button class="action-btn" onclick="loadFiles('${safePathArg}')">Open</button>
+            ${isLocalClient ? `<button class="action-btn" onclick="openSharedFolder('${safePathArg}')">Show in Files</button>` : `<a class="action-btn" href="/api/download?path=${safePathArg}${tokenQuery}" download="${escapeHtml(item.name)}.zip">ZIP</a>`}
+            <button class="action-btn btn-del" onclick="deleteItem('${safePathArg}', true)">Delete</button>
           </div>
         </div>
       `;
@@ -2547,9 +2565,9 @@ function renderFiles(items) {
             </div>
           </div>
           <div class="file-actions">
-            ${canPreview(item.name) ? `<button class="action-btn" onclick="previewFile('${encodeURIComponent(item.path)}')">Preview</button>` : ''}
-            ${isLocalClient ? `<button class="action-btn" onclick="openSharedFolder('${encodeURIComponent(item.path)}')">Show in Files</button>` : `<a class="action-btn" href="/api/download?path=${encodeURIComponent(item.path)}${tokenQuery}" download="${escapeHtml(item.name)}">Download</a>`}
-            <button class="action-btn btn-del" onclick="deleteItem('${encodeURIComponent(item.path)}', false)">Delete</button>
+            ${canPreview(item.name) ? `<button class="action-btn" onclick="previewFile('${safePathArg}')">Preview</button>` : ''}
+            ${isLocalClient ? `<button class="action-btn" onclick="openSharedFolder('${safePathArg}')">Show in Files</button>` : `<a class="action-btn" href="/api/download?path=${safePathArg}${tokenQuery}" download="${escapeHtml(item.name)}">Download</a>`}
+            <button class="action-btn btn-del" onclick="deleteItem('${safePathArg}', false)">Delete</button>
           </div>
         </div>
       `;
@@ -2593,8 +2611,13 @@ function previewFile(encodedPath) {
     body.innerHTML = `<iframe src="${url}" style="width:80vw;height:70vh;border:none;"></iframe>`;
   } else {
     body.innerHTML = `<p style="padding:10px;color:var(--text-secondary);">Loading preview...</p>`;
-    fetch(url, { headers: authHeaders() }).then(r => r.text()).then(txt => {
+    fetch(url, { headers: authHeaders() }).then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.text();
+    }).then(txt => {
       body.innerHTML = `<div class="modal-text">${escapeHtml(txt.slice(0, 50000))}</div>`;
+    }).catch(() => {
+      body.innerHTML = `<p style="padding:10px;color:var(--danger);">Failed to load preview.</p>`;
     });
   }
   document.getElementById('modal').classList.add('active');
@@ -2750,7 +2773,7 @@ async function loadClip(showFeedback = false) {
       currentPcImageData = data.data;
       document.getElementById('pcImgElement').src = data.data;
       document.getElementById('pcImgDownloadBtn').href = data.data;
-      document.getElementById('pcImgInfo').innerText = `Image from ${originDevice} (${data.mime} &bull; ${formatBytes(data.size)})`;
+      document.getElementById('pcImgInfo').innerText = `Image from ${originDevice} (${data.mime}${data.size ? ' • ' + formatBytes(data.size) : ''})`;
       pcImgCard.style.display = 'flex';
       pcTextCard.style.display = 'none';
       if (showFeedback) showToast(`Loaded copied image from ${originDevice}`);
@@ -2860,9 +2883,10 @@ async function saveClipText() {
 document.addEventListener('paste', async (e) => {
   if (activeTabId !== 'clip') return;
   const items = (e.clipboardData || e.originalEvent.clipboardData).items;
-  for (let index in items) {
-    const item = items[index];
-    if (item.kind === 'file' && item.type.startsWith('image/')) {
+  if (!items) return;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item && item.kind === 'file' && item.type.startsWith('image/')) {
       const blob = item.getAsFile();
       handleClipImageSelect([blob]);
       break;
@@ -2895,8 +2919,8 @@ async function saveClipImageToSharedFolder() {
     const blob = await res.blob();
     const filename = `clip_image_${Date.now()}.png`;
     
-    let uploadUrl = `/api/upload?name=${encodeURIComponent(filename)}&relPath=${encodeURIComponent(filename)}&conflict=rename`;
-    const uploadRes = await fetch(uploadUrl, { method: 'POST', body: blob });
+    let uploadUrl = `/api/upload?name=${encodeURIComponent(filename)}&relPath=${encodeURIComponent(filename)}&totalSize=${blob.size}&conflict=rename`;
+    const uploadRes = await fetch(uploadUrl, { method: 'POST', headers: authHeaders(), body: blob });
     if (uploadRes.ok) {
       showToast(`Saved to Desktop/from-phone/${filename}`);
     } else {
@@ -2909,8 +2933,28 @@ async function saveClipImageToSharedFolder() {
 
 function copyClip() {
   const t = document.getElementById('clipText');
-  t.select();
-  navigator.clipboard.writeText(t.value).then(() => showToast('Copied to phone clipboard'));
+  if (!t) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t.value)
+      .then(() => showToast('Copied to phone clipboard'))
+      .catch(() => {
+        t.select();
+        try {
+          document.execCommand('copy');
+          showToast('Copied to phone clipboard');
+        } catch (_) {
+          showToast('Could not copy text');
+        }
+      });
+  } else {
+    t.select();
+    try {
+      document.execCommand('copy');
+      showToast('Copied to phone clipboard');
+    } catch (_) {
+      showToast('Could not copy text');
+    }
+  }
 }
 
 function escapeHtml(s) {
@@ -3040,9 +3084,8 @@ window.addEventListener('keydown', (e) => {
   // Ctrl+Enter: Send clipboard text
   if (e.ctrlKey && e.key === 'Enter') {
     e.preventDefault();
-    if (activeTabId === 'clip' || (isInput && target.id === 'clipInput')) {
-      const btn = document.getElementById('btnSendClip');
-      if (btn) btn.click();
+    if (activeTabId === 'clip' || (isInput && (target.id === 'clipText' || target.id === 'clipInput'))) {
+      saveClipText();
     }
     return;
   }
@@ -3079,7 +3122,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     switchTab('files');
     setTimeout(() => {
-      const sInput = document.getElementById('fileSearchInput');
+      const sInput = document.getElementById('searchInput') || document.getElementById('fileSearchInput');
       if (sInput) {
         sInput.focus();
         sInput.select();
