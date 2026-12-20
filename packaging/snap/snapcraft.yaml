@@ -86,12 +86,31 @@ parts:
       web: usr/share/hotspot-share/web
 
   backend:
-    plugin: python
+    plugin: nil
     source: .
-    build-packages:
-      - python3-setuptools
-      - python3-wheel
     stage-packages:
       - python3
       - wl-clipboard
       - xclip
+    override-build: |
+      install -d "$SNAPCRAFT_PART_INSTALL/lib/python3/dist-packages"
+      cp -r src/hotspot_share "$SNAPCRAFT_PART_INSTALL/lib/python3/dist-packages/"
+      find "$SNAPCRAFT_PART_INSTALL/lib/python3/dist-packages" -type d -name __pycache__ -exec rm -rf {} +
+      install -d "$SNAPCRAFT_PART_INSTALL/bin"
+      cat <<'EOF' > "$SNAPCRAFT_PART_INSTALL/bin/hotspot-share"
+      #!/usr/bin/env python3
+      import os
+      import sys
+
+      snap = os.environ.get("SNAP", "")
+      if snap:
+          pkg_root = os.path.join(snap, "lib", "python3", "dist-packages")
+          if pkg_root not in sys.path:
+              sys.path.insert(0, pkg_root)
+
+      from hotspot_share.cli import main
+
+      if __name__ == "__main__":
+          main()
+      EOF
+      chmod 755 "$SNAPCRAFT_PART_INSTALL/bin/hotspot-share"
