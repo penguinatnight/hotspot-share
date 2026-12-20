@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hotspot-share-v2.1.9';
+const CACHE_NAME = 'hotspot-share-v2.2.0';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',

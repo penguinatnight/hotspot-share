@@ -1,3 +1,16 @@
+hotspot-share (2.0.20-1) unstable; urgency=medium
+
+  * Fix deadlock on disconnect/revoke in /api/auth/configure.
+  * Fix ISO/IEC 18004 QR code format-info placement, quiet zone, and inverted terminal blocks.
+  * Fix XSS/quote injection in transfer, beam, and file explorer UI handlers.
+  * Fix missing auth headers, unintended phone auto-re-download, 0-byte NaN progress, and keyboard shortcuts.
+  * Harden upload resume (409 on missing partial file), suffix Range handling, IPv6 Host parsing, and JSON validation.
+  * Add network/QR caching, atomic devices.json writes, TLSv1.2 minimum with SAN, and server.json 0o600 permissions.
+  * Harden WebKitGTK download filename handling, graceful server shutdown, and --port validation.
+  * Synchronize bundled src/hotspot_share/web assets and align Nautilus extension default directory.
+
+ -- penguinatnight <penguinatnight1@gmail.com>  Sun, 20 Dec 2026 08:20:25 +0000
+
 hotspot-share (2.0.19-1) unstable; urgency=medium
 
   * Set default destination folder strictly to ~/Desktop/from-phone.

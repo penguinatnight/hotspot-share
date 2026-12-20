@@ -79,6 +79,21 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.0.20" date="2026-12-20">
+      <description>
+        <p>Reliability, security, QR code, and transfer fixes:</p>
+        <ul>
+          <li>Fix server deadlock on disconnect/revoke in PIN authentication settings.</li>
+          <li>Fix QR code format-info placement, quiet zone, and inverted terminal blocks.</li>
+          <li>Fix XSS and quote-injection issues in transfer, beam, and file explorer UI handlers.</li>
+          <li>Fix missing auth headers, unintended phone re-downloads, 0-byte progress, and keyboard shortcuts.</li>
+          <li>Harden upload resume, suffix Range requests, IPv6 Host parsing, and JSON body validation.</li>
+          <li>Add network/QR caching, atomic device config writes, and TLSv1.2+ SAN certificates.</li>
+          <li>Harden WebKitGTK download path handling, graceful shutdown, and port validation.</li>
+          <li>Sync bundled web assets and align Nautilus extension default directory to ~/Desktop/from-phone.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.0.19" date="2026-09-05">
       <description>
         <p>Direct auto-saving, destination directory fixes, and download state improvements:</p>
